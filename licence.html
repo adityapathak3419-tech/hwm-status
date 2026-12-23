@@ -1,0 +1,1044 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8+8FzjYVhhXNyGpuKPmpd7ZobZP0gprq5mGUXKNoRVo='; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#16212c"><title>Licence Manager</title><link rel="manifest" href="licence.webmanifest"><link rel="icon" href="licence-icon.png"><link rel="apple-touch-icon" href="licence-icon.png"><style>:root{color-scheme:light dark;--bg:#f4f6f9;--card:#fff;--ink:#16212c;--soft:#566170;--rule:#d5dce4;--blue:#24508f;--red:#b3261e;--green:#1e7a3c;--amber:#8f5200}
+@media(prefers-color-scheme:dark){:root{--bg:#10161d;--card:#1a232d;--ink:#e8edf3;--soft:#a3b0be;--rule:#33404e;--blue:#4b7fd0;--red:#e0675f;--green:#6cc98d;--amber:#e5a94f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+#app{max-width:560px;margin:0 auto;padding:16px 16px 90px;padding-top:max(16px,env(safe-area-inset-top))}
+h1{font-size:24px;margin:0}h2{font-size:19px;margin:0;overflow-wrap:anywhere}p{margin:10px 0}small,.hint,#state,.none{color:var(--soft);font-size:14px}
+header{display:flex;align-items:center;gap:6px;margin-bottom:14px}header h1{flex:1}
+label{display:block;margin:14px 0 5px;font-size:14px;color:var(--soft)}input,textarea{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--rule);border-radius:10px;padding:12px}
+input[type=checkbox]{width:20px;height:20px;margin:0}.chk{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:16px}textarea{font:13px/1.4 ui-monospace,monospace;overflow-wrap:anywhere}
+button{font:inherit;min-height:48px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink);padding:10px 16px;cursor:pointer}button:disabled{opacity:.6}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.main{background:#24508f;border-color:#24508f;color:#fff;font-weight:600}.main.red{background:#b3261e;border-color:#b3261e}.ghost.red{color:var(--red)}.link{border:0;background:none;color:var(--blue);padding:10px}.wide{width:100%;margin-bottom:12px}
+.center{max-width:380px;margin:6vh auto 0;text-align:center}.center h1{margin-top:12px}.center label{text-align:left}.center small{display:block;text-align:left;margin-top:5px}.center .main{width:100%;margin-top:18px}.center img{border-radius:16px}
+.row{width:100%;display:flex;align-items:center;gap:12px;text-align:left;margin-bottom:8px;padding:12px 14px}.row>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}.row small{display:block}
+.tag{font-size:13px;font-weight:600;white-space:nowrap;color:var(--green)}.tag.bad{color:var(--red)}.tag.warn{color:var(--amber)}
+summary{padding:12px 0;color:var(--soft);cursor:pointer}
+dialog{width:100%;max-width:560px;max-height:92dvh;margin:auto auto 0;border:0;border-radius:18px 18px 0 0;padding:18px 16px max(20px,env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);overflow:auto}dialog::backdrop{background:rgba(8,14,22,.55)}
+.shead{display:flex;align-items:center;gap:10px}.shead h2{flex:1}.sbody>button,.sbody form>button{width:100%;margin-top:10px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.three button{padding:10px 4px}
+#toast{position:fixed;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom));max-width:528px;top:auto;width:auto;margin:0 auto;padding:13px 16px;border-radius:12px;background:#16212c;color:#fff;border:1px solid #3a4856}#toast.bad{background:#8c1d18}
+</style></head><body><main id="app"></main><dialog id="sheet"></dialog><div id="toast" role="alert" popover="manual"></div><script>/* Includes noble-ed25519 (MIT License, (c) 2019 Paul Miller, paulmillr.com) */
+// Shared by the laptop Licence Manager and the phone page: the changes you can make to a licence, merging two copies
+// of the list, encryption, and saving to GitHub. No files and no screens in here.
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.PhoneCore = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  const webcrypto = () => globalThis.crypto && globalThis.crypto.subtle ? globalThis.crypto : require("crypto").webcrypto;
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const VAULT = "licences.vault";
+  const ROUNDS = 600000;
+
+  function b64u(bytes) {
+    let s = ""; bytes = new Uint8Array(bytes);
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  const unb64u = (s) => Uint8Array.from(atob(String(s).replace(/\s/g, "").replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const random = (n) => webcrypto().getRandomValues(new Uint8Array(n));
+
+  /* ---------- dates ---------- */
+  const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const dateOk = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s)); if (!m) return false; const d = new Date(+m[1], +m[2] - 1, +m[3]); return iso(d) === s; };
+  function addMonths(fromIso, m) {
+    const p = fromIso.split("-").map(Number), d = new Date(p[0], p[1] - 1 + m, 1);
+    d.setDate(Math.min(p[2], new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    return iso(d);
+  }
+
+  /* ---------- changes ---------- */
+  const cleanName = (n) => {
+    const s = String(n || "").replace(/\s+/g, " ").trim();
+    if (!s) throw new Error("Customer name is required");
+    if (s.length > 80) throw new Error("The name is too long (80 letters at most)");
+    return s;
+  };
+  const stamp = (rec) => { rec.updatedAt = Math.max(Date.now(), Number(rec.updatedAt || 0) + 1); return rec; };
+  const find = (list, id) => { const r = (list || []).find((x) => x.id === id); if (!r) throw new Error("Unknown licence " + id); return r; };
+  const ops = {
+    issue(l, o) {
+      const today = iso(new Date()), months = Number(o.months || 12);
+      if (!o.expires && !(Number.isInteger(months) && months >= 1 && months <= 1200)) throw new Error("Enter the number of months");
+      const exp = o.expires || addMonths(today, months);
+      if (!dateOk(exp)) throw new Error("Enter the date as YYYY-MM-DD");
+      const id = "LIC-" + Array.from(random(4), (x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+      const grace = o.graceDays != null && o.graceDays !== "" ? Number(o.graceDays) : 7;
+      const rec = stamp({ id, customer: cleanName(o.customer), plan: o.plan || "Yearly", issued: today, expires: exp, originalExpires: exp, installId: String(o.installId || "").trim() || null, graceDays: grace >= 0 ? grace : 7, requireOnline: !!o.requireOnline, status: "active", message: "", notes: o.notes || "" });
+      l.licences.push(rec);
+      return rec;
+    },
+    update(l, id, patch) {
+      const rec = find(l.licences, id);
+      if (patch.expires !== undefined && !dateOk(patch.expires)) throw new Error("Enter the date as YYYY-MM-DD");
+      const p = Object.assign({}, patch); delete p.id; delete p.updatedAt;
+      return stamp(Object.assign(rec, p));
+    },
+    rename(l, id, name) { return ops.update(l, id, { customer: cleanName(name) }); },
+    remove(l, id) {
+      const rec = find(l.licences, id);
+      l.licences = l.licences.filter((x) => x.id !== id);
+      l.deleted = (l.deleted || []).concat(stamp(Object.assign(rec, { deletedAt: iso(new Date()) })));
+      return rec;
+    },
+    restore(l, id) {
+      const rec = find(l.deleted, id);
+      l.deleted = l.deleted.filter((x) => x.id !== id);
+      delete rec.deletedAt;
+      l.licences.push(stamp(rec));
+      return rec;
+    },
+  };
+
+  // Two copies of the list become one. For each licence the latest change wins, so nothing is lost when both devices add.
+  function merge(a, b) {
+    const map = new Map();
+    const put = (r) => {
+      if (!r || !r.id) return;
+      const old = map.get(r.id);
+      if (!old) return map.set(r.id, r);
+      const x = Number(old.updatedAt || 0), y = Number(r.updatedAt || 0);
+      if (y > x || (y === x && JSON.stringify(r) > JSON.stringify(old))) map.set(r.id, r);
+    };
+    [a, b].forEach((l) => { ((l && l.licences) || []).forEach(put); ((l && l.deleted) || []).forEach(put); });
+    const all = JSON.parse(JSON.stringify([...map.values()]));
+    all.sort((x, y) => String(x.issued || "").localeCompare(String(y.issued || ""))); // keeps the given order within a day
+    return { licences: all.filter((r) => !r.deletedAt), deleted: all.filter((r) => r.deletedAt) };
+  }
+  const sameList = (a, b) => { const k = (l) => JSON.stringify([...(l.licences || []), ...(l.deleted || [])].sort((x, y) => (x.id < y.id ? -1 : 1)).map((r) => Object.keys(r).sort().map((f) => [f, r[f]]))); return k(a) === k(b); };
+
+  /* ---------- what gets signed ---------- */
+  const keyPayload = (rec) => ({ id: rec.id, customer: rec.customer, plan: rec.plan || "Yearly", issued: rec.issued, expires: rec.expires, installId: rec.installId || null, graceDays: rec.graceDays, requireOnline: !!rec.requireOnline });
+  // Deleted licences stay in the public file as revoked. If one were missing, the customer's app would trust the key again.
+  function statusPayload(l, issuedAt) {
+    const licences = {};
+    (l.deleted || []).forEach((r) => (licences[r.id] = { status: "revoked", expires: r.expires, message: "Licence revoked" }));
+    l.licences.forEach((r) => (licences[r.id] = { status: r.status, expires: r.expires, message: r.message || "" }));
+    return { v: 1, issuedAt, licences };
+  }
+  async function signKey(sign, rec) { const body = b64u(enc.encode(JSON.stringify(keyPayload(rec)))); return "HWM1." + body + "." + b64u(await sign(enc.encode("HWM1." + body))); }
+  async function signStatus(sign, payload) { const body = b64u(enc.encode(JSON.stringify(payload))); return { payload: body, sig: b64u(await sign(enc.encode("HWS1." + body))) }; }
+
+  /* ---------- encryption (AES-256-GCM) ---------- */
+  async function seal(rawKey, obj) {
+    const k = await webcrypto().subtle.importKey("raw", rawKey, "AES-GCM", false, ["encrypt"]), iv = random(12);
+    const ct = new Uint8Array(await webcrypto().subtle.encrypt({ name: "AES-GCM", iv }, k, enc.encode(JSON.stringify(obj))));
+    const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
+  }
+  async function open(rawKey, bytes) {
+    const k = await webcrypto().subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
+    return JSON.parse(dec.decode(await webcrypto().subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, k, bytes.slice(12))));
+  }
+  async function stretch(secret, salt) {
+    const k = await webcrypto().subtle.importKey("raw", enc.encode(secret), "PBKDF2", false, ["deriveBits"]);
+    return new Uint8Array(await webcrypto().subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: ROUNDS }, k, 256));
+  }
+  async function lock(secret, obj) { const salt = random(16), body = await seal(await stretch(secret, salt), obj), out = new Uint8Array(16 + body.length); out.set(salt); out.set(body, 16); return b64u(out); }
+  async function unlock(secret, text) { const b = unb64u(text); return open(await stretch(secret, b.slice(0, 16)), b.slice(16)); }
+  // Setup code shown on the laptop. No letters that look alike.
+  const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  function newCode() { let s = ""; while (s.length < 10) { const x = random(1)[0]; if (x < 248) s += ALPHA[x % 31]; } return s; }
+  const normCode = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+  /* ---------- GitHub ---------- */
+  class SyncError extends Error { constructor(code, message) { super(message); this.code = code; } }
+  function ghMessage(status, json) {
+    if (status === 401) return "GitHub did not accept the token. Make a new one and save it in the Licence Manager on the laptop.";
+    if (status === 403 || status === 429) return /rate limit/i.test((json && json.message) || "") ? "GitHub is busy. Wait a few minutes and try again." : "The token is not allowed to change files. It needs Contents: Read and write.";
+    if (status === 404) return "GitHub cannot find that repository, or the token has no access to it.";
+    return "GitHub said: " + ((json && json.message) || "error " + status);
+  }
+  function github(cfg, base) {
+    const dir = String(cfg.path || "status.json").replace(/[^/]*$/, "");
+    const url = (p) => (base || "https://api.github.com") + "/repos/" + encodeURIComponent(cfg.owner) + "/" + encodeURIComponent(cfg.repo) + "/contents/" + encodeURI(p);
+    async function call(method, u, body) {
+      let r;
+      try {
+        r = await fetch(u, { method, cache: "no-store", headers: { Authorization: "Bearer " + cfg.token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      } catch (e) { throw new SyncError("NETWORK", "Could not reach GitHub. Check the internet and try again."); }
+      let json = null; try { json = await r.json(); } catch (e) {}
+      return { status: r.status, json };
+    }
+    return {
+      dir,
+      async get(p) {
+        const r = await call("GET", url(p) + "?ref=" + encodeURIComponent(cfg.branch || "main"));
+        if (r.status === 404) return { sha: undefined, bytes: null };
+        if (r.status !== 200) throw new SyncError("GITHUB", ghMessage(r.status, r.json));
+        return { sha: r.json.sha, bytes: unb64u(r.json.content || "") };
+      },
+      // Returns false when someone else changed the file in between.
+      async put(p, bytes, sha) {
+        const content = b64u(bytes).replace(/-/g, "+").replace(/_/g, "/");
+        const r = await call("PUT", url(p), { message: "Update", content: content + "=".repeat((4 - (content.length % 4)) % 4), branch: cfg.branch || "main", sha });
+        if (r.status === 200 || r.status === 201) return true;
+        if (r.status === 409 || (r.status === 422 && /sha/i.test((r.json && r.json.message) || ""))) return false;
+        throw new SyncError("GITHUB", ghMessage(r.status, r.json));
+      },
+    };
+  }
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+  async function pull(gh, key) {
+    const f = await gh.get(gh.dir + VAULT);
+    if (!f.bytes) return { sha: f.sha, list: null };
+    try { return { sha: f.sha, list: await open(key, f.bytes) }; }
+    catch (e) { throw new SyncError("BAD_KEY", "The online list was set up again on the laptop. Set up the phone again."); }
+  }
+  // Fetches the online list, joins it with `local`, makes the change, saves it, then publishes the public status file.
+  // The status file is never written from a list that could not be joined with the online one first.
+  async function commit({ gh, key, sign, local, change, mustExist }) {
+    let list = null, result, saved = false;
+    for (let i = 0; i < 5 && !saved; i++) {
+      if (i) await wait(300 * i);
+      const cur = await pull(gh, key);
+      if (!cur.list && mustExist) throw new SyncError("BAD_KEY", "The online list is missing. Set up the phone again from the laptop.");
+      list = merge(local || {}, cur.list || {});
+      result = change ? change(list) : undefined;
+      saved = cur.list && sameList(list, cur.list) ? true : await gh.put(gh.dir + VAULT, await seal(key, list), cur.sha);
+    }
+    if (!saved) throw new SyncError("BUSY", "Another device is saving at the same time. Try again.");
+    try { list = await publishStatus({ gh, key, sign, list }); }
+    catch (e) { e.list = list; e.result = result; e.savedOnline = true; throw e; }
+    return { list, result };
+  }
+  async function publishStatus({ gh, key, sign, list }) {
+    const file = gh.statusPath || gh.dir + "status.json";
+    for (let i = 0; i < 5; i++) {
+      if (i) await wait(300 * i);
+      // Order matters: note the status file's version first, then read the newest list. If another device saves after
+      // this point, either our write is refused or theirs comes later, so an older list can never end up published.
+      const old = await gh.get(file);
+      const cur = await pull(gh, key);
+      list = merge(list, cur.list || {});
+      let last = 0, same = false;
+      try {
+        const p = JSON.parse(dec.decode(unb64u(JSON.parse(dec.decode(old.bytes)).payload)));
+        last = Number(p.issuedAt) || 0;
+        same = JSON.stringify(p.licences) === JSON.stringify(statusPayload(list, 0).licences);
+      } catch (e) {}
+      if (same) return list;
+      // Customers' apps ignore a file older than the last one they saw, so the time must always go up, whichever clock is wrong.
+      const st = await signStatus(sign, statusPayload(list, Math.max(Date.now(), last + 1)));
+      if (await gh.put(file, enc.encode(JSON.stringify(st)), old.sha)) return list;
+    }
+    throw new SyncError("BUSY", "Another device is saving at the same time. Try again.");
+  }
+
+  return { VAULT, ops, merge, sameList, iso, dateOk, addMonths, b64u, unb64u, random, seal, open, lock, unlock, newCode, normCode, signKey, signStatus, statusPayload, keyPayload, github, pull, commit, SyncError };
+});
+
+(() => {
+  var __defProp = Object.defineProperty;
+  var __defNormalProp = (obj, key2, value) => key2 in obj ? __defProp(obj, key2, { enumerable: true, configurable: true, writable: true, value }) : obj[key2] = value;
+  var __publicField = (obj, key2, value) => __defNormalProp(obj, typeof key2 !== "symbol" ? key2 + "" : key2, value);
+
+  // node_modules/@noble/ed25519/index.js
+  var ed25519_CURVE = {
+    p: 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedn,
+    n: 0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3edn,
+    h: 8n,
+    a: 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffecn,
+    d: 0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3n,
+    Gx: 0x216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51an,
+    Gy: 0x6666666666666666666666666666666666666666666666666666666666666658n
+  };
+  var { p: P, n: N, Gx, Gy, a: _a, d: _d } = ed25519_CURVE;
+  var h = 8n;
+  var L = 32;
+  var L2 = 64;
+  var err = (m = "") => {
+    throw new Error(m);
+  };
+  var isBig = (n) => typeof n === "bigint";
+  var isStr = (s) => typeof s === "string";
+  var isBytes = (a) => a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
+  var abytes = (a, l) => !isBytes(a) || typeof l === "number" && l > 0 && a.length !== l ? err("Uint8Array expected") : a;
+  var u8n = (len) => new Uint8Array(len);
+  var u8fr = (buf) => Uint8Array.from(buf);
+  var padh = (n, pad) => n.toString(16).padStart(pad, "0");
+  var bytesToHex = (b) => Array.from(abytes(b)).map((e) => padh(e, 2)).join("");
+  var C = { _0: 48, _9: 57, A: 65, F: 70, a: 97, f: 102 };
+  var _ch = (ch) => {
+    if (ch >= C._0 && ch <= C._9)
+      return ch - C._0;
+    if (ch >= C.A && ch <= C.F)
+      return ch - (C.A - 10);
+    if (ch >= C.a && ch <= C.f)
+      return ch - (C.a - 10);
+    return;
+  };
+  var hexToBytes = (hex) => {
+    const e = "hex invalid";
+    if (!isStr(hex))
+      return err(e);
+    const hl = hex.length;
+    const al = hl / 2;
+    if (hl % 2)
+      return err(e);
+    const array = u8n(al);
+    for (let ai = 0, hi = 0; ai < al; ai++, hi += 2) {
+      const n1 = _ch(hex.charCodeAt(hi));
+      const n2 = _ch(hex.charCodeAt(hi + 1));
+      if (n1 === void 0 || n2 === void 0)
+        return err(e);
+      array[ai] = n1 * 16 + n2;
+    }
+    return array;
+  };
+  var toU8 = (a, len) => abytes(isStr(a) ? hexToBytes(a) : u8fr(abytes(a)), len);
+  var cr = () => globalThis?.crypto;
+  var subtle = () => cr()?.subtle ?? err("crypto.subtle must be defined");
+  var concatBytes = (...arrs) => {
+    const r = u8n(arrs.reduce((sum, a) => sum + abytes(a).length, 0));
+    let pad = 0;
+    arrs.forEach((a) => {
+      r.set(a, pad);
+      pad += a.length;
+    });
+    return r;
+  };
+  var randomBytes = (len = L) => {
+    const c = cr();
+    return c.getRandomValues(u8n(len));
+  };
+  var big = BigInt;
+  var arange = (n, min, max, msg = "bad number: out of range") => isBig(n) && min <= n && n < max ? n : err(msg);
+  var M = (a, b = P) => {
+    const r = a % b;
+    return r >= 0n ? r : b + r;
+  };
+  var modN = (a) => M(a, N);
+  var invert = (num, md) => {
+    if (num === 0n || md <= 0n)
+      err("no inverse n=" + num + " mod=" + md);
+    let a = M(num, md), b = md, x = 0n, y = 1n, u = 1n, v = 0n;
+    while (a !== 0n) {
+      const q = b / a, r = b % a;
+      const m = x - u * q, n = y - v * q;
+      b = a, a = r, x = u, y = v, u = m, v = n;
+    }
+    return b === 1n ? M(x, md) : err("no inverse");
+  };
+  var apoint = (p) => p instanceof Point ? p : err("Point expected");
+  var B256 = 2n ** 256n;
+  var _Point = class _Point {
+    constructor(ex, ey, ez, et) {
+      __publicField(this, "ex");
+      __publicField(this, "ey");
+      __publicField(this, "ez");
+      __publicField(this, "et");
+      const max = B256;
+      this.ex = arange(ex, 0n, max);
+      this.ey = arange(ey, 0n, max);
+      this.ez = arange(ez, 1n, max);
+      this.et = arange(et, 0n, max);
+      Object.freeze(this);
+    }
+    static fromAffine(p) {
+      return new _Point(p.x, p.y, 1n, M(p.x * p.y));
+    }
+    /** RFC8032 5.1.3: Uint8Array to Point. */
+    static fromBytes(hex, zip215 = false) {
+      const d = _d;
+      const normed = u8fr(abytes(hex, L));
+      const lastByte = hex[31];
+      normed[31] = lastByte & ~128;
+      const y = bytesToNumLE(normed);
+      const max = zip215 ? B256 : P;
+      arange(y, 0n, max);
+      const y2 = M(y * y);
+      const u = M(y2 - 1n);
+      const v = M(d * y2 + 1n);
+      let { isValid, value: x } = uvRatio(u, v);
+      if (!isValid)
+        err("bad point: y not sqrt");
+      const isXOdd = (x & 1n) === 1n;
+      const isLastByteOdd = (lastByte & 128) !== 0;
+      if (!zip215 && x === 0n && isLastByteOdd)
+        err("bad point: x==0, isLastByteOdd");
+      if (isLastByteOdd !== isXOdd)
+        x = M(-x);
+      return new _Point(x, y, 1n, M(x * y));
+    }
+    /** Checks if the point is valid and on-curve. */
+    assertValidity() {
+      const a = _a;
+      const d = _d;
+      const p = this;
+      if (p.is0())
+        throw new Error("bad point: ZERO");
+      const { ex: X, ey: Y, ez: Z, et: T } = p;
+      const X2 = M(X * X);
+      const Y2 = M(Y * Y);
+      const Z2 = M(Z * Z);
+      const Z4 = M(Z2 * Z2);
+      const aX2 = M(X2 * a);
+      const left = M(Z2 * M(aX2 + Y2));
+      const right = M(Z4 + M(d * M(X2 * Y2)));
+      if (left !== right)
+        throw new Error("bad point: equation left != right (1)");
+      const XY = M(X * Y);
+      const ZT = M(Z * T);
+      if (XY !== ZT)
+        throw new Error("bad point: equation left != right (2)");
+      return this;
+    }
+    /** Equality check: compare points P&Q. */
+    equals(other) {
+      const { ex: X1, ey: Y1, ez: Z1 } = this;
+      const { ex: X2, ey: Y2, ez: Z2 } = apoint(other);
+      const X1Z2 = M(X1 * Z2);
+      const X2Z1 = M(X2 * Z1);
+      const Y1Z2 = M(Y1 * Z2);
+      const Y2Z1 = M(Y2 * Z1);
+      return X1Z2 === X2Z1 && Y1Z2 === Y2Z1;
+    }
+    is0() {
+      return this.equals(I);
+    }
+    /** Flip point over y coordinate. */
+    negate() {
+      return new _Point(M(-this.ex), this.ey, this.ez, M(-this.et));
+    }
+    /** Point doubling. Complete formula. Cost: `4M + 4S + 1*a + 6add + 1*2`. */
+    double() {
+      const { ex: X1, ey: Y1, ez: Z1 } = this;
+      const a = _a;
+      const A = M(X1 * X1);
+      const B = M(Y1 * Y1);
+      const C3 = M(2n * M(Z1 * Z1));
+      const D = M(a * A);
+      const x1y1 = X1 + Y1;
+      const E = M(M(x1y1 * x1y1) - A - B);
+      const G2 = D + B;
+      const F = G2 - C3;
+      const H = D - B;
+      const X3 = M(E * F);
+      const Y3 = M(G2 * H);
+      const T3 = M(E * H);
+      const Z3 = M(F * G2);
+      return new _Point(X3, Y3, Z3, T3);
+    }
+    /** Point addition. Complete formula. Cost: `8M + 1*k + 8add + 1*2`. */
+    add(other) {
+      const { ex: X1, ey: Y1, ez: Z1, et: T1 } = this;
+      const { ex: X2, ey: Y2, ez: Z2, et: T2 } = apoint(other);
+      const a = _a;
+      const d = _d;
+      const A = M(X1 * X2);
+      const B = M(Y1 * Y2);
+      const C3 = M(T1 * d * T2);
+      const D = M(Z1 * Z2);
+      const E = M((X1 + Y1) * (X2 + Y2) - A - B);
+      const F = M(D - C3);
+      const G2 = M(D + C3);
+      const H = M(B - a * A);
+      const X3 = M(E * F);
+      const Y3 = M(G2 * H);
+      const T3 = M(E * H);
+      const Z3 = M(F * G2);
+      return new _Point(X3, Y3, Z3, T3);
+    }
+    /**
+     * Point-by-scalar multiplication. Scalar must be in range 1 <= n < CURVE.n.
+     * Uses {@link wNAF} for base point.
+     * Uses fake point to mitigate side-channel leakage.
+     * @param n scalar by which point is multiplied
+     * @param safe safe mode guards against timing attacks; unsafe mode is faster
+     */
+    multiply(n, safe = true) {
+      if (!safe && (n === 0n || this.is0()))
+        return I;
+      arange(n, 1n, N);
+      if (n === 1n)
+        return this;
+      if (this.equals(G))
+        return wNAF(n).p;
+      let p = I;
+      let f = G;
+      for (let d = this; n > 0n; d = d.double(), n >>= 1n) {
+        if (n & 1n)
+          p = p.add(d);
+        else if (safe)
+          f = f.add(d);
+      }
+      return p;
+    }
+    /** Convert point to 2d xy affine point. (X, Y, Z) ∋ (x=X/Z, y=Y/Z) */
+    toAffine() {
+      const { ex: x, ey: y, ez: z } = this;
+      if (this.equals(I))
+        return { x: 0n, y: 1n };
+      const iz = invert(z, P);
+      if (M(z * iz) !== 1n)
+        err("invalid inverse");
+      return { x: M(x * iz), y: M(y * iz) };
+    }
+    toBytes() {
+      const { x, y } = this.assertValidity().toAffine();
+      const b = numTo32bLE(y);
+      b[31] |= x & 1n ? 128 : 0;
+      return b;
+    }
+    toHex() {
+      return bytesToHex(this.toBytes());
+    }
+    // encode to hex string
+    clearCofactor() {
+      return this.multiply(big(h), false);
+    }
+    isSmallOrder() {
+      return this.clearCofactor().is0();
+    }
+    isTorsionFree() {
+      let p = this.multiply(N / 2n, false).double();
+      if (N % 2n)
+        p = p.add(this);
+      return p.is0();
+    }
+    static fromHex(hex, zip215) {
+      return _Point.fromBytes(toU8(hex), zip215);
+    }
+    get x() {
+      return this.toAffine().x;
+    }
+    get y() {
+      return this.toAffine().y;
+    }
+    toRawBytes() {
+      return this.toBytes();
+    }
+  };
+  __publicField(_Point, "BASE");
+  __publicField(_Point, "ZERO");
+  var Point = _Point;
+  var G = new Point(Gx, Gy, 1n, M(Gx * Gy));
+  var I = new Point(0n, 1n, 1n, 0n);
+  Point.BASE = G;
+  Point.ZERO = I;
+  var numTo32bLE = (num) => hexToBytes(padh(arange(num, 0n, B256), L2)).reverse();
+  var bytesToNumLE = (b) => big("0x" + bytesToHex(u8fr(abytes(b)).reverse()));
+  var pow2 = (x, power) => {
+    let r = x;
+    while (power-- > 0n) {
+      r *= r;
+      r %= P;
+    }
+    return r;
+  };
+  var pow_2_252_3 = (x) => {
+    const x2 = x * x % P;
+    const b2 = x2 * x % P;
+    const b4 = pow2(b2, 2n) * b2 % P;
+    const b5 = pow2(b4, 1n) * x % P;
+    const b10 = pow2(b5, 5n) * b5 % P;
+    const b20 = pow2(b10, 10n) * b10 % P;
+    const b40 = pow2(b20, 20n) * b20 % P;
+    const b80 = pow2(b40, 40n) * b40 % P;
+    const b160 = pow2(b80, 80n) * b80 % P;
+    const b240 = pow2(b160, 80n) * b80 % P;
+    const b250 = pow2(b240, 10n) * b10 % P;
+    const pow_p_5_8 = pow2(b250, 2n) * x % P;
+    return { pow_p_5_8, b2 };
+  };
+  var RM1 = 0x2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0n;
+  var uvRatio = (u, v) => {
+    const v3 = M(v * v * v);
+    const v7 = M(v3 * v3 * v);
+    const pow = pow_2_252_3(u * v7).pow_p_5_8;
+    let x = M(u * v3 * pow);
+    const vx2 = M(v * x * x);
+    const root1 = x;
+    const root2 = M(x * RM1);
+    const useRoot1 = vx2 === u;
+    const useRoot2 = vx2 === M(-u);
+    const noRoot = vx2 === M(-u * RM1);
+    if (useRoot1)
+      x = root1;
+    if (useRoot2 || noRoot)
+      x = root2;
+    if ((M(x) & 1n) === 1n)
+      x = M(-x);
+    return { isValid: useRoot1 || useRoot2, value: x };
+  };
+  var modL_LE = (hash) => modN(bytesToNumLE(hash));
+  var sha512a = (...m) => etc.sha512Async(...m);
+  var hash2extK = (hashed) => {
+    const head = hashed.slice(0, L);
+    head[0] &= 248;
+    head[31] &= 127;
+    head[31] |= 64;
+    const prefix = hashed.slice(L, L2);
+    const scalar = modL_LE(head);
+    const point = G.multiply(scalar);
+    const pointBytes = point.toBytes();
+    return { head, prefix, scalar, point, pointBytes };
+  };
+  var getExtendedPublicKeyAsync = (priv) => sha512a(toU8(priv, L)).then(hash2extK);
+  var hashFinishA = (res) => sha512a(res.hashable).then(res.finish);
+  var _sign = (e, rBytes, msg) => {
+    const { pointBytes: P2, scalar: s } = e;
+    const r = modL_LE(rBytes);
+    const R = G.multiply(r).toBytes();
+    const hashable = concatBytes(R, P2, msg);
+    const finish = (hashed) => {
+      const S = modN(r + modL_LE(hashed) * s);
+      return abytes(concatBytes(R, numTo32bLE(S)), L2);
+    };
+    return { hashable, finish };
+  };
+  var signAsync = async (msg, privKey) => {
+    const m = toU8(msg);
+    const e = await getExtendedPublicKeyAsync(privKey);
+    const rBytes = await sha512a(e.prefix, m);
+    return hashFinishA(_sign(e, rBytes, m));
+  };
+  var etc = {
+    sha512Async: async (...messages) => {
+      const s = subtle();
+      const m = concatBytes(...messages);
+      return u8n(await s.digest("SHA-512", m.buffer));
+    },
+    sha512Sync: void 0,
+    bytesToHex,
+    hexToBytes,
+    concatBytes,
+    mod: M,
+    invert,
+    randomBytes
+  };
+  var W = 8;
+  var scalarBits = 256;
+  var pwindows = Math.ceil(scalarBits / W) + 1;
+  var pwindowSize = 2 ** (W - 1);
+  var precompute = () => {
+    const points = [];
+    let p = G;
+    let b = p;
+    for (let w = 0; w < pwindows; w++) {
+      b = p;
+      points.push(b);
+      for (let i = 1; i < pwindowSize; i++) {
+        b = b.add(p);
+        points.push(b);
+      }
+      p = b.double();
+    }
+    return points;
+  };
+  var Gpows = void 0;
+  var ctneg = (cnd, p) => {
+    const n = p.negate();
+    return cnd ? n : p;
+  };
+  var wNAF = (n) => {
+    const comp = Gpows || (Gpows = precompute());
+    let p = I;
+    let f = G;
+    const pow_2_w = 2 ** W;
+    const maxNum = pow_2_w;
+    const mask = big(pow_2_w - 1);
+    const shiftBy = big(W);
+    for (let w = 0; w < pwindows; w++) {
+      let wbits = Number(n & mask);
+      n >>= shiftBy;
+      if (wbits > pwindowSize) {
+        wbits -= maxNum;
+        n += 1n;
+      }
+      const off = w * pwindowSize;
+      const offF = off;
+      const offP = off + Math.abs(wbits) - 1;
+      const isEven = w % 2 !== 0;
+      const isNeg = wbits < 0;
+      if (wbits === 0) {
+        f = f.add(ctneg(isEven, comp[offF]));
+      } else {
+        p = p.add(ctneg(isNeg, comp[offP]));
+      }
+    }
+    return { p, f };
+  };
+
+  // src/phone.js
+  var C2 = window.PhoneCore;
+  var STORE = "hwm-licence-phone";
+  var IDLE = 5 * 6e4;
+  var MAX_TRIES = 10;
+  var $ = (id) => document.getElementById(id);
+  var esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  var secret = null;
+  var list = null;
+  var gh = null;
+  var key = null;
+  var busy = false;
+  var hiddenAt = 0;
+  var query = "";
+  var pending = "";
+  var synced = "";
+  var app = $("app");
+  var store = { get() {
+    try {
+      return JSON.parse(localStorage.getItem(STORE));
+    } catch (e) {
+      return null;
+    }
+  }, set(v) {
+    localStorage.setItem(STORE, JSON.stringify(v));
+  }, clear() {
+    localStorage.removeItem(STORE);
+  } };
+  var signer = (s) => (bytes) => signAsync(bytes, C2.unb64u(s.seed));
+  var today = () => C2.iso(/* @__PURE__ */ new Date());
+  var showDate = (s) => {
+    const p = String(s).split("-").map(Number);
+    return p.length === 3 ? new Date(p[0], p[1] - 1, p[2]).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : s;
+  };
+  var daysTo = (s) => Math.round((Date.parse(s) - Date.parse(today())) / 864e5);
+  function say(text, bad) {
+    const t = $("toast");
+    t.textContent = text;
+    t.className = bad ? "bad" : "";
+    if (t.matches(":popover-open")) t.hidePopover();
+    t.showPopover();
+    clearTimeout(say.t);
+    say.t = setTimeout(() => t.hidePopover(), bad ? 6e3 : 3500);
+  }
+  async function working(btn, label, fn) {
+    if (busy) return;
+    busy = true;
+    const old = btn && btn.textContent;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = label;
+    }
+    try {
+      return await fn();
+    } finally {
+      busy = false;
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = old;
+      }
+    }
+  }
+  function start() {
+    const m = /[#&]p=([A-Za-z0-9_-]+)/.exec(location.hash);
+    if (m) {
+      pending = m[1];
+      history.replaceState(null, "", location.pathname);
+    }
+    if (pending) return setup();
+    return store.get() ? pinScreen() : unpaired();
+  }
+  function unpaired() {
+    app.innerHTML = `<section class="center"><img src="licence-icon.png" alt="" width="72" height="72"><h1>Licence Manager</h1>
+    <p>This phone is not set up yet. On the laptop, open the Licence Manager and press <b>Set up phone</b>. Then scan the QR code with this phone's camera.</p>
+    <label for="lnk">Or paste the setup link</label><textarea id="lnk" rows="3" autocapitalize="off" spellcheck="false"></textarea><button id="go" class="main">Continue</button></section>`;
+    $("go").onclick = () => {
+      const m = /[#&]p=([A-Za-z0-9_-]+)/.exec($("lnk").value.replace(/\s/g, ""));
+      if (!m) return say("That is not a setup link.", true);
+      pending = m[1];
+      setup();
+    };
+  }
+  function setup() {
+    app.innerHTML = `<section class="center"><img src="licence-icon.png" alt="" width="72" height="72"><h1>Set up this phone</h1>
+    <form id="f"><label for="code">Setup code shown on the laptop</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX">
+    <label for="p1">Choose a PIN or password for this phone</label><input id="p1" type="password" autocomplete="new-password"><small>At least 6 characters. You enter it every time you open this page.</small>
+    <label for="p2">Same PIN again</label><input id="p2" type="password" autocomplete="new-password">
+    <button class="main" id="go">Set up</button></form></section>`;
+    $("f").onsubmit = (e) => {
+      e.preventDefault();
+      working($("go"), "Checking\u2026", async () => {
+        const p = $("p1").value;
+        if (p.length < 6) return say("Use at least 6 characters.", true);
+        if (/^(.)\1+$/.test(p) || "01234567890".includes(p) || "09876543210".includes(p)) return say("That PIN is too easy to guess.", true);
+        if (p !== $("p2").value) return say("The two PINs are not the same.", true);
+        let s;
+        try {
+          s = await C2.unlock(C2.normCode($("code").value), pending);
+        } catch (e2) {
+          return say("That setup code is not right.", true);
+        }
+        if (!s || !s.seed || !s.key || !s.token) return say("That setup link is not right.", true);
+        if (s.until && Date.now() > s.until) return say("This setup link is too old. Press Set up phone on the laptop again.", true);
+        delete s.until;
+        store.set({ box: await C2.lock(p, s), tries: 0 });
+        pending = "";
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {
+        });
+        await enter(s);
+      });
+    };
+  }
+  function pinScreen() {
+    secret = list = gh = key = null;
+    closeSheet();
+    app.innerHTML = `<section class="center"><img src="licence-icon.png" alt="" width="72" height="72"><h1>Licence Manager</h1>
+    <form id="f"><label for="pin">PIN or password</label><input id="pin" type="password" autocomplete="current-password"><button class="main" id="go">Open</button></form>
+    <button class="link" id="forget">Remove from this phone</button></section>`;
+    $("pin").focus();
+    $("f").onsubmit = (e) => {
+      e.preventDefault();
+      working($("go"), "Opening\u2026", async () => {
+        const st = store.get();
+        if (!st) return unpaired();
+        st.tries = (st.tries || 0) + 1;
+        store.set(st);
+        let s;
+        try {
+          s = await C2.unlock($("pin").value, st.box);
+        } catch (e2) {
+          if (st.tries >= MAX_TRIES) {
+            store.clear();
+            unpaired();
+            return say("Too many wrong tries. Set up this phone again from the laptop.", true);
+          }
+          $("pin").value = "";
+          $("pin").focus();
+          return say("That PIN is not right." + (MAX_TRIES - st.tries <= 5 ? " " + (MAX_TRIES - st.tries) + " tries left." : ""), true);
+        }
+        st.tries = 0;
+        store.set(st);
+        await enter(s);
+      });
+    };
+    $("forget").onclick = () => sheet("Remove from this phone?", `<p>The Licence Manager on this phone is erased. Your customers and the laptop are not affected.</p><button class="main red" id="yes">Remove</button>`, () => {
+      $("yes").onclick = () => {
+        store.clear();
+        closeSheet();
+        unpaired();
+      };
+    });
+  }
+  async function enter(s) {
+    secret = s;
+    key = C2.unb64u(s.key);
+    gh = C2.github(s);
+    gh.statusPath = s.path;
+    page();
+    await refresh();
+  }
+  async function refresh() {
+    const mine = secret;
+    if (!mine) return;
+    $("state").textContent = "Loading\u2026";
+    try {
+      const r = await C2.commit({ gh, key, sign: signer(mine), mustExist: true });
+      if (secret !== mine) return;
+      list = r.list;
+      synced = (/* @__PURE__ */ new Date()).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+      rows();
+    } catch (e) {
+      if (secret !== mine) return;
+      if (e.savedOnline) {
+        list = e.list;
+        rows();
+        needPublish();
+        return say("Customers' apps do not see the latest changes yet. Press Publish again.", true);
+      }
+      $("state").textContent = e.message;
+      if (!list) $("rows").innerHTML = `<button class="ghost wide" id="again">Try again</button>`;
+      const a = $("again");
+      if (a) a.onclick = refresh;
+    }
+  }
+  function page() {
+    app.innerHTML = `<header><h1>Licences</h1><button class="link" id="ref">Refresh</button><button class="link" id="lock">Lock</button></header>
+    <button class="main wide" id="add">New customer</button><input id="q" type="search" placeholder="Search customers" aria-label="Search customers"><p id="state" role="status"></p><div id="rows"></div>`;
+    $("ref").onclick = refresh;
+    $("lock").onclick = pinScreen;
+    $("add").onclick = addSheet;
+    $("q").value = query;
+    $("q").oninput = (e) => {
+      query = e.target.value;
+      if (list) rows();
+    };
+  }
+  function badge(r) {
+    const d = daysTo(r.expires);
+    if (r.status !== "active") return `<span class="tag bad">${r.status === "revoked" ? "Revoked" : "Suspended"}</span>`;
+    if (d < 0) return `<span class="tag bad">Expired</span>`;
+    if (d <= 30) return `<span class="tag warn">${d === 0 ? "Ends today" : d + (d === 1 ? " day left" : " days left")}</span>`;
+    return `<span class="tag">Active</span>`;
+  }
+  function rows() {
+    const q = query.trim().toLowerCase(), hit = (r) => !q || (r.customer + " " + r.id).toLowerCase().includes(q);
+    const live = list.licences.filter(hit).reverse(), gone = list.deleted.filter(hit).reverse();
+    $("state").textContent = `${list.licences.length} ${list.licences.length === 1 ? "customer" : "customers"}, updated ${synced}`;
+    $("rows").innerHTML = (live.length ? live.map((r) => `<button class="row" data-id="${esc(r.id)}"><span><b>${esc(r.customer)}</b><small>Until ${esc(showDate(r.expires))}${r.installId ? ", one PC only" : ""}</small></span>${badge(r)}</button>`).join("") : `<p class="none">${q ? "No customer matches." : "No customers yet."}</p>`) + (gone.length ? `<details><summary>Deleted customers (${gone.length})</summary>${gone.map((r) => `<button class="row" data-gone="${esc(r.id)}"><span><b>${esc(r.customer)}</b><small>Deleted ${esc(showDate(r.deletedAt))}</small></span><span class="tag">Restore</span></button>`).join("")}</details>` : "");
+    document.querySelectorAll("[data-id]").forEach((b) => b.onclick = () => customer(b.dataset.id));
+    document.querySelectorAll("[data-gone]").forEach((b) => b.onclick = () => {
+      const r = list.deleted.find((x) => x.id === b.dataset.gone);
+      sheet("Restore " + r.customer + "?", `<p>They come back with the same dates and status.</p><button class="main" id="yes">Restore</button>`, () => {
+        $("yes").onclick = (e) => save(e.target, (l) => C2.ops.restore(l, r.id), () => {
+          closeSheet();
+          say("Restored " + r.customer + ".");
+        });
+      });
+    });
+  }
+  function save(btn, change, after) {
+    return working(btn, "Saving\u2026", async () => {
+      const mine = secret;
+      try {
+        const r = await C2.commit({ gh, key, sign: signer(mine), change, mustExist: true });
+        if (secret !== mine) return;
+        list = r.list;
+        synced = (/* @__PURE__ */ new Date()).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+        rows();
+        await after(r.result);
+      } catch (e) {
+        if (secret !== mine) return;
+        if (e.savedOnline) {
+          list = e.list;
+          rows();
+          await after(e.result);
+          return say("Saved, but customers' apps do not see it yet. Press Publish again above the list.", true) || needPublish();
+        }
+        say(e.message, true);
+      }
+    });
+  }
+  function needPublish() {
+    if ($("pub")) return;
+    const b = document.createElement("button");
+    b.id = "pub";
+    b.className = "main wide";
+    b.textContent = "Publish again";
+    $("rows").before(b);
+    b.onclick = () => save(b, () => null, () => {
+      const p = $("pub");
+      if (p) p.remove();
+      say("Published.");
+    });
+  }
+  function sheet(title, html, bind) {
+    const d = $("sheet");
+    d.innerHTML = `<div class="shead"><h2>${esc(title)}</h2><button class="link" id="x">Close</button></div><div class="sbody">${html}</div>`;
+    $("x").onclick = closeSheet;
+    if (!d.open) d.showModal();
+    d.scrollTop = 0;
+    if (bind) bind();
+  }
+  function closeSheet() {
+    const d = $("sheet");
+    if (d.open) d.close();
+    d.innerHTML = "";
+  }
+  function addSheet() {
+    sheet("New customer", `<form id="f"><label for="n">Customer or shop name</label><input id="n" maxlength="80" autocomplete="off">
+    <label for="m">Months</label><input id="m" type="number" inputmode="numeric" min="1" value="12">
+    <details><summary>More options</summary><label for="g">Extra days after expiry</label><input id="g" type="number" inputmode="numeric" min="0" value="7">
+    <label for="i">Lock to one PC (install ID)</label><input id="i" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE-12345-...">
+    <label class="chk"><input type="checkbox" id="o"> Must check online every 30 days</label></details><button class="main" id="go">Create licence key</button></form>`, () => {
+      $("f").onsubmit = (e) => {
+        e.preventDefault();
+        const o = { customer: $("n").value, months: $("m").value, graceDays: $("g").value, installId: $("i").value, requireOnline: $("o").checked };
+        try {
+          C2.ops.issue({ licences: [] }, o);
+        } catch (e2) {
+          return say(e2.message, true);
+        }
+        let made;
+        save($("go"), (l) => made ? (l.licences.push(made), made) : made = C2.ops.issue(l, o), (r) => keySheet(r, "Licence created"));
+      };
+    });
+  }
+  async function keySheet(r, title, note) {
+    const k = await C2.signKey(signer(secret), r);
+    sheet(title || "Licence key", `<p><b>${esc(r.customer)}</b><br>Until ${esc(showDate(r.expires))}</p>${note ? `<p>${esc(note)}</p>` : ""}<textarea id="k" rows="6" readonly>${esc(k)}</textarea>
+    <button class="main" id="sh">Share key</button><button class="ghost" id="cp">Copy key</button><p class="hint">The customer pastes it in the app: Settings, licence section.</p>`, () => {
+      if (!navigator.share) $("sh").remove();
+      else $("sh").onclick = () => navigator.share({ text: k }).catch((e) => {
+        if (e.name !== "AbortError") say("Sharing did not work. Use Copy key.", true);
+      });
+      $("cp").onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(k);
+        } catch (e) {
+          $("k").select();
+          document.execCommand("copy");
+        }
+        say("Key copied.");
+      };
+    });
+  }
+  function customer(id) {
+    const r = list.licences.find((x) => x.id === id);
+    if (!r) return;
+    const act = r.status === "active";
+    sheet(r.customer, `<p>${badge(r)} Until ${esc(showDate(r.expires))}<br><small>${esc(r.id)}${r.installId ? "<br>PC: " + esc(r.installId) : ""}${r.message ? "<br>Message: " + esc(r.message) : ""}</small></p>
+    <button class="main" data-a="key">Show or share key</button><button class="ghost" data-a="extend">Extend</button>${act ? `<button class="ghost" data-a="suspend">Suspend</button>` : `<button class="ghost" data-a="resume">Resume</button>`}<button class="ghost" data-a="rename">Rename</button>
+    ${r.status !== "revoked" ? `<button class="ghost red" data-a="revoke">Revoke</button>` : ""}<button class="ghost red" data-a="delete">Delete</button>`, () => {
+      document.querySelectorAll("#sheet [data-a]").forEach((b) => b.onclick = () => actions[b.dataset.a](r, b));
+    });
+  }
+  var done = (text) => () => {
+    closeSheet();
+    say(text);
+  };
+  var actions = {
+    key: (r) => keySheet(r),
+    extend(r) {
+      const from = r.expires > today() ? r.expires : today();
+      sheet("Extend " + r.customer, `<p>Now until ${esc(showDate(r.expires))}.</p><div class="three">${[1, 6, 12].map((m) => `<button class="ghost" data-m="${m}">+${m} ${m === 1 ? "month" : "months"}</button>`).join("")}</div>
+      <form id="f"><label for="d">New last day</label><input id="d" type="date" value="${C2.addMonths(from, 12)}"><button class="main" id="go">Save</button></form>${r.status !== "active" ? `<p class="hint">This also makes the licence active again.</p>` : ""}`, () => {
+        document.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => $("d").value = C2.addMonths(from, Number(b.dataset.m)));
+        $("f").onsubmit = (e) => {
+          e.preventDefault();
+          const d = $("d").value;
+          if (!C2.dateOk(d)) return say("Pick a date.", true);
+          save($("go"), (l) => C2.ops.update(l, r.id, { expires: d, status: "active", message: "" }), done("Extended until " + showDate(d) + "."));
+        };
+      });
+    },
+    suspend(r) {
+      sheet("Suspend " + r.customer, `<p>Their app locks the next time it checks online. They can still see their data.</p><form id="f"><label for="t">Message they see</label><input id="t" maxlength="200" value="Payment pending"><button class="main red" id="go">Suspend</button></form>`, () => {
+        $("f").onsubmit = (e) => {
+          e.preventDefault();
+          const m = $("t").value.trim();
+          save($("go"), (l) => C2.ops.update(l, r.id, { status: "suspended", message: m }), done("Suspended " + r.customer + "."));
+        };
+      });
+    },
+    resume: (r, b) => save(b, (l) => C2.ops.update(l, r.id, { status: "active", message: "" }), done("Resumed " + r.customer + ".")),
+    rename(r) {
+      sheet("Rename " + r.customer, `<form id="f"><label for="n">New name</label><input id="n" maxlength="80" value="${esc(r.customer)}" autocomplete="off"><button class="main" id="go">Save name</button></form>`, () => {
+        $("f").onsubmit = (e) => {
+          e.preventDefault();
+          const n = $("n").value;
+          if (!n.trim()) return say("Enter a name.", true);
+          save($("go"), (l) => C2.ops.rename(l, r.id, n), (x) => keySheet(x, "Renamed", "The old key still works. Send this new key only if their app should show the new name."));
+        };
+      });
+    },
+    revoke: (r) => sheet("Revoke " + r.customer + "?", `<p>Their key stops working. They can still see their data, but cannot save new bills.</p><button class="main red" id="yes">Revoke</button>`, () => {
+      $("yes").onclick = (e) => save(e.target, (l) => C2.ops.update(l, r.id, { status: "revoked", message: "Licence revoked" }), done("Revoked " + r.customer + "."));
+    }),
+    delete: (r) => sheet("Delete " + r.customer + "?", `<p>Their key stops working and they leave your list. You can bring them back from Deleted customers.</p><button class="main red" id="yes">Delete</button>`, () => {
+      $("yes").onclick = (e) => save(e.target, (l) => C2.ops.remove(l, r.id), done("Deleted " + r.customer + "."));
+    })
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (!secret) return;
+    if (!busy && Date.now() - hiddenAt > IDLE) return pinScreen();
+    if (!busy && !$("sheet").open) refresh();
+  });
+  var touched = Date.now();
+  ["pointerdown", "keydown"].forEach((e) => document.addEventListener(e, () => touched = Date.now(), true));
+  setInterval(() => {
+    if (secret && !busy && Date.now() - touched > IDLE) pinScreen();
+  }, 15e3);
+  window.addEventListener("hashchange", () => {
+    if (/[#&]p=/.test(location.hash)) start();
+  });
+  if (window.top !== window.self) document.body.textContent = "";
+  else if (!window.isSecureContext) app.textContent = "Open this page with https.";
+  else start();
+})();
+</script></body></html>
